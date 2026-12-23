@@ -25,6 +25,10 @@ class EmbeddingModelTest extends TestCase {
 	}
 
 	public function test_generates_batched_embeddings_with_dimensions_and_usage(): void {
+		if ( ! interface_exists( 'WordPress\AiClient\Providers\Models\EmbeddingGeneration\Contracts\EmbeddingGenerationModelInterface' ) ) {
+			$this->markTestSkipped( 'This AI Client has no embeddings.' );
+		}
+
 		$model = new OllamaEmbeddingGenerationModel(
 			new ModelMetadata( 'embeddinggemma', 'Embedding Gemma', array( CapabilityEnum::embeddingGeneration() ), array() ),
 			new ProviderMetadata( 'ollama', 'Ollama', ProviderTypeEnum::cloud(), null, RequestAuthenticationMethod::apiKey() )

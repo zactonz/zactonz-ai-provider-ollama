@@ -49,6 +49,9 @@ class OllamaSettings {
 	private const THINKING_LOW                   = 'low';
 	private const THINKING_MEDIUM                = 'medium';
 	private const THINKING_HIGH                  = 'high';
+	private const CLOUD_HOST                     = 'https://ollama.com';
+	private const DEFAULT_PORT                   = 11434;
+	private const ERROR_KEY_NOT_CHECKED          = 'ollama_cloud_unexpected_status';
 
 	/**
 	 * Initializes the settings.
@@ -141,8 +144,7 @@ class OllamaSettings {
 			__( 'Connection', 'zactonz-ai-provider-ollama' ),
 			array( $this, 'render_connection_type_field' ),
 			self::PAGE_SLUG,
-			self::SECTION_ID,
-			array( 'label_for' => self::OPTION_NAME . '-connection-self-hosted' )
+			self::SECTION_ID
 		);
 
 		add_settings_field(
@@ -319,15 +321,7 @@ class OllamaSettings {
 			}
 		}
 
-		$thinking = isset( $value['thinking'] )
-			? sanitize_key( (string) $value['thinking'] )
-			: ( isset( $existing['thinking'] ) ? sanitize_key( (string) $existing['thinking'] ) : self::THINKING_DEFAULT );
-		if ( self::THINKING_ENABLED === $thinking ) {
-			$thinking = self::THINKING_MEDIUM;
-		}
-		if ( ! in_array( $thinking, array( self::THINKING_DEFAULT, self::THINKING_DISABLED, self::THINKING_LOW, self::THINKING_MEDIUM, self::THINKING_HIGH ), true ) ) {
-			$thinking = self::THINKING_DEFAULT;
-		}
+		$thinking = self::normalize_thinking_mode( $value['thinking'] ?? ( $existing['thinking'] ?? self::THINKING_DEFAULT ) );
 
 		$request_timeout = isset( $value['request_timeout'] ) ? trim( (string) $value['request_timeout'] ) : '';
 		if ( '' !== $request_timeout ) {
@@ -410,7 +404,7 @@ class OllamaSettings {
 				<?php
 				printf(
 					/* translators: 1: code tag, 2: closing code tag */
-					esc_html__( 'Leave the host and port empty to use the default (%1$shttp://localhost:11434%2$s). You can also set the %1$sOLLAMA_HOST%2$s environment variable to override these settings.', 'zactonz-ai-provider-ollama' ),
+					esc_html__( 'Leave the host and port empty to use the default (%1$shttp://localhost:11434%2$s). You can also set the %1$sOLLAMA_HOST%2$s environment variable, which replaces the self-hosted address below.', 'zactonz-ai-provider-ollama' ),
 					'<code>',
 					'</code>'
 				);
@@ -438,6 +432,7 @@ class OllamaSettings {
 		?>
 
 		<fieldset class="zactonz-ai-provider-ollama-connection-type">
+			<legend class="screen-reader-text"><?php echo esc_html__( 'Connection', 'zactonz-ai-provider-ollama' ); ?></legend>
 			<label>
 				<input
 					type="radio"
@@ -462,6 +457,18 @@ class OllamaSettings {
 		<p class="description">
 			<?php echo esc_html__( 'Cloud connects to ollama.com and requires a valid API key. Self-hosted uses the URL and port below.', 'zactonz-ai-provider-ollama' ); ?>
 		</p>
+		<?php if ( '' !== self::get_environment_host() ) : ?>
+			<p class="description">
+				<?php
+				printf(
+					/* translators: 1: Environment variable name. 2: Ollama address. */
+					esc_html__( 'This server sets %1$s, so self-hosted requests go to %2$s and the URL and port below are not used. Ollama Cloud is not affected.', 'zactonz-ai-provider-ollama' ),
+					'<code>OLLAMA_HOST</code>',
+					'<code>' . esc_html( self::get_environment_host() ) . '</code>'
+				);
+				?>
+			</p>
+		<?php endif; ?>
 
 		<?php
 	}
@@ -667,34 +674,51 @@ class OllamaSettings {
 	 */
 	public function render_thinking_field(): void {
 		$thinking = self::get_thinking_mode();
+		$labels   = self::get_thinking_labels();
+		$choices  = array( self::THINKING_DEFAULT, self::THINKING_DISABLED, self::THINKING_LOW, self::THINKING_MEDIUM, self::THINKING_HIGH );
+
+		// A level only some models have must survive a save made without JavaScript.
+		if ( ! in_array( $thinking, $choices, true ) ) {
+			$choices[] = $thinking;
+		}
 		?>
 
 		<select
 			id="<?php echo esc_attr( self::OPTION_NAME . '-thinking' ); ?>"
 			name="<?php echo esc_attr( self::OPTION_NAME . '[thinking]' ); ?>"
 		>
-			<option value="<?php echo esc_attr( self::THINKING_DEFAULT ); ?>" <?php selected( self::THINKING_DEFAULT, $thinking ); ?>>
-				<?php echo esc_html__( 'Model default', 'zactonz-ai-provider-ollama' ); ?>
-			</option>
-			<option value="<?php echo esc_attr( self::THINKING_DISABLED ); ?>" <?php selected( self::THINKING_DISABLED, $thinking ); ?>>
-				<?php echo esc_html__( 'No thinking', 'zactonz-ai-provider-ollama' ); ?>
-			</option>
-			<option value="<?php echo esc_attr( self::THINKING_LOW ); ?>" <?php selected( self::THINKING_LOW, $thinking ); ?>>
-				<?php echo esc_html__( 'Low', 'zactonz-ai-provider-ollama' ); ?>
-			</option>
-			<option value="<?php echo esc_attr( self::THINKING_MEDIUM ); ?>" <?php selected( self::THINKING_MEDIUM, $thinking ); ?>>
-				<?php echo esc_html__( 'Medium', 'zactonz-ai-provider-ollama' ); ?>
-			</option>
-			<option value="<?php echo esc_attr( self::THINKING_HIGH ); ?>" <?php selected( self::THINKING_HIGH, $thinking ); ?>>
-				<?php echo esc_html__( 'High', 'zactonz-ai-provider-ollama' ); ?>
-			</option>
+			<?php foreach ( $choices as $choice ) : ?>
+				<option value="<?php echo esc_attr( $choice ); ?>" <?php selected( $choice, $thinking ); ?>>
+					<?php echo esc_html( $labels[ $choice ] ?? $choice ); ?>
+				</option>
+			<?php endforeach; ?>
 		</select>
 		<p class="description">
-			<?php echo esc_html__( 'Applies to the default text model when it reports thinking support. Some models, including GPT-OSS, do not support disabling thinking.', 'zactonz-ai-provider-ollama' ); ?>
+			<?php echo esc_html__( 'Applies to the default text model when it reports thinking support. The choices are the ones that model offers, where Ollama reports them; not every model can stop thinking.', 'zactonz-ai-provider-ollama' ); ?>
 		</p>
 		<p class="description" id="<?php echo esc_attr( self::OPTION_NAME . '-thinking-support' ); ?>"></p>
 
 		<?php
+	}
+
+	/**
+	 * Gets the names shown for the thinking choices.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @return array<string, string> Labels keyed by stored value.
+	 */
+	private static function get_thinking_labels(): array {
+		return array(
+			self::THINKING_DEFAULT  => __( 'Model default', 'zactonz-ai-provider-ollama' ),
+			self::THINKING_DISABLED => __( 'No thinking', 'zactonz-ai-provider-ollama' ),
+			'minimal'               => __( 'Minimal', 'zactonz-ai-provider-ollama' ),
+			self::THINKING_LOW      => __( 'Low', 'zactonz-ai-provider-ollama' ),
+			self::THINKING_MEDIUM   => __( 'Medium', 'zactonz-ai-provider-ollama' ),
+			self::THINKING_HIGH     => __( 'High', 'zactonz-ai-provider-ollama' ),
+			'xhigh'                 => __( 'Extra high', 'zactonz-ai-provider-ollama' ),
+			'max'                   => __( 'Maximum', 'zactonz-ai-provider-ollama' ),
+		);
 	}
 
 	/**
@@ -858,7 +882,11 @@ class OllamaSettings {
 				'chooseModel' => __( 'Choose a default model before setting its thinking behavior.', 'zactonz-ai-provider-ollama' ),
 				'supported'   => __( 'This default model reports thinking support.', 'zactonz-ai-provider-ollama' ),
 				'unsupported' => __( 'This default model does not report thinking support.', 'zactonz-ai-provider-ollama' ),
+				'on'          => __( 'Thinking on', 'zactonz-ai-provider-ollama' ),
+				/* translators: %s: Thinking level, such as Medium. */
+				'notOffered'  => __( '%s (not offered by this model)', 'zactonz-ai-provider-ollama' ),
 			),
+			'thinkingLabels'      => self::get_thinking_labels(),
 		);
 
 		wp_localize_script(
@@ -970,6 +998,8 @@ class OllamaSettings {
 			wp_send_json_error( __( 'Insufficient permissions.', 'zactonz-ai-provider-ollama' ), 403 );
 		}
 
+		// Whoever opens the settings screen has often just pulled a model.
+		$this->invalidate_model_cache();
 		$models = $this->get_models();
 
 		if ( is_wp_error( $models ) ) {
@@ -986,8 +1016,8 @@ class OllamaSettings {
 			if ( ! isset( $model_data['id'] ) || ! is_string( $model_data['id'] ) ) {
 				continue;
 			}
-			if ( method_exists( $directory, 'getModelDescriptor' ) ) {
-				$model_data = array_merge( $model_data, $directory->getModelDescriptor( $model_data['id'] ) );
+			if ( method_exists( $directory, 'getListedModelDescriptor' ) ) {
+				$model_data = array_merge( $model_data, $directory->getListedModelDescriptor( $model_data['id'] ) );
 			}
 			$descriptors[] = $model_data;
 		}
@@ -1033,11 +1063,12 @@ class OllamaSettings {
 
 			wp_send_json_success(
 				array(
-					'thinking'     => isset( $descriptor['features']['thinking'] )
+					'thinking'       => isset( $descriptor['features']['thinking'] )
 						? (bool) $descriptor['features']['thinking']
 						: in_array( 'thinking', $capabilities, true ),
-					'capabilities' => $capabilities,
-					'features'     => isset( $descriptor['features'] ) ? $descriptor['features'] : array(),
+					'thinkingLevels' => $descriptor['thinkingLevels'] ?? null,
+					'capabilities'   => $capabilities,
+					'features'       => isset( $descriptor['features'] ) ? $descriptor['features'] : array(),
 				)
 			);
 		} catch ( \Throwable $e ) {
@@ -1122,7 +1153,6 @@ class OllamaSettings {
 		);
 	}
 
-
 	/**
 	 * Verifies the active Ollama connection.
 	 *
@@ -1152,8 +1182,30 @@ class OllamaSettings {
 	}
 
 	/**
-	 * Verifies Ollama Cloud with an authenticated OpenAI-compatible models call.
+	 * Reports whether a verification result rules out using the connection.
 	 *
+	 * A key that could not be checked may well be valid, and Ollama Cloud judges it again
+	 * with every request. Holding the connector back for it would take AI features away
+	 * from a working site whenever the address used for the check has a problem.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @param true|\WP_Error $verification Result of verify_active_connection().
+	 * @return bool True when the connection cannot be used.
+	 */
+	public static function rules_out_connection( $verification ): bool {
+		return is_wp_error( $verification ) && self::ERROR_KEY_NOT_CHECKED !== $verification->get_error_code();
+	}
+
+	/**
+	 * Verifies that Ollama Cloud accepts the API key.
+	 *
+	 * The model list is public and answers any key, so this asks for the account's own
+	 * usage, which costs nothing and needs a valid key. A key that may not read usage, or
+	 * has asked too often, is still one Ollama recognised. Any other answer proves nothing:
+	 * if this address ever went away, accepting that would make every key look valid.
+	 *
+	 * @since 1.3.0 The key itself is checked.
 	 * @since 1.0.0
 	 *
 	 * @return true|\WP_Error True when Cloud credentials are accepted, otherwise an error.
@@ -1172,10 +1224,11 @@ class OllamaSettings {
 		}
 
 		$response = wp_remote_get(
-			self::get_host() . '/v1/models',
+			self::CLOUD_HOST . '/api/usage?range=24h',
 			array(
-				'headers' => self::get_request_headers_for_connection( self::CONNECTION_CLOUD ),
-				'timeout' => 20,
+				'headers'     => self::get_request_headers_for_connection( self::CONNECTION_CLOUD ),
+				'timeout'     => 20,
+				'redirection' => 0,
 			)
 		);
 
@@ -1195,7 +1248,7 @@ class OllamaSettings {
 		}
 
 		$status_code = (int) wp_remote_retrieve_response_code( $response );
-		if ( 401 === $status_code || 403 === $status_code ) {
+		if ( 401 === $status_code ) {
 			return new WP_Error(
 				'ollama_cloud_invalid_api_key',
 				__(
@@ -1206,30 +1259,20 @@ class OllamaSettings {
 			);
 		}
 
-		if ( $status_code < 200 || $status_code >= 300 ) {
+		$is_success = $status_code >= 200 && $status_code < 300;
+
+		if ( ! $is_success && 403 !== $status_code && 429 !== $status_code ) {
 			return new WP_Error(
-				'ollama_cloud_unexpected_status',
+				self::ERROR_KEY_NOT_CHECKED,
 				sprintf(
 					/* translators: %d: HTTP status code. */
 					__(
-						'Ollama Cloud returned HTTP %d while validating the API key.',
+						'The API key could not be checked: Ollama Cloud answered with HTTP %d. The key may still be valid. Please try again later.',
 						'zactonz-ai-provider-ollama'
 					),
 					$status_code
 				),
 				$status_code
-			);
-		}
-
-		$body = json_decode( wp_remote_retrieve_body( $response ), true );
-		if ( ! is_array( $body ) || ! isset( $body['data'] ) || ! is_array( $body['data'] ) ) {
-			return new WP_Error(
-				'ollama_cloud_invalid_response',
-				__(
-					'Ollama Cloud returned an unexpected response while validating the API key.',
-					'zactonz-ai-provider-ollama'
-				),
-				500
 			);
 		}
 
@@ -1330,13 +1373,6 @@ class OllamaSettings {
 		return $headers;
 	}
 
-
-
-
-
-
-
-
 	/**
 	 * Gets the models from the Ollama provider.
 	 *
@@ -1350,7 +1386,7 @@ class OllamaSettings {
 		}
 
 		$verification = self::verify_active_connection();
-		if ( is_wp_error( $verification ) ) {
+		if ( is_wp_error( $verification ) && self::rules_out_connection( $verification ) ) {
 			return $verification;
 		}
 
@@ -1551,26 +1587,8 @@ class OllamaSettings {
 	 * @since 1.0.0
 	 */
 	private function set_active_request_authentication(): void {
-		$api_key = self::get_active_saved_api_key();
-
-		$this->set_request_authentication( $api_key );
-	}
-
-	/**
-	 * Updates the current request's Ollama authentication after a key save.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @param string $api_key Saved API key, or an empty string for no key.
-	 */
-	private function set_request_authentication( string $api_key ): void {
 		if ( ! class_exists( AiClient::class ) || ! class_exists( ApiKeyRequestAuthentication::class ) ) {
 			return;
-		}
-
-		$api_key_override = self::get_api_key_override();
-		if ( '' !== $api_key_override ) {
-			$api_key = $api_key_override;
 		}
 
 		$registry = AiClient::defaultRegistry();
@@ -1580,7 +1598,7 @@ class OllamaSettings {
 
 		$registry->setProviderRequestAuthentication(
 			'ollama',
-			new ApiKeyRequestAuthentication( $api_key )
+			new ApiKeyRequestAuthentication( self::get_active_api_key() )
 		);
 	}
 
@@ -1644,6 +1662,17 @@ class OllamaSettings {
 	 */
 	public static function get_active_saved_api_key(): string {
 		return self::get_saved_api_key_for_connection( self::get_connection_type() );
+	}
+
+	/**
+	 * Gets the API key that requests over the active connection are sent with.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @return string API key override, saved key, or an empty string.
+	 */
+	public static function get_active_api_key(): string {
+		return self::get_effective_api_key_for_connection( self::get_connection_type() );
 	}
 
 	/**
@@ -1786,17 +1815,40 @@ class OllamaSettings {
 	 */
 	public static function get_thinking_mode(): string {
 		$settings = self::get_settings();
-		$thinking = isset( $settings['thinking'] ) ? $settings['thinking'] : self::THINKING_DEFAULT;
+
+		return self::normalize_thinking_mode( $settings['thinking'] ?? self::THINKING_DEFAULT );
+	}
+
+	/**
+	 * Turns a stored or submitted thinking choice into one that can be used.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @param mixed $thinking Stored or submitted choice.
+	 * @return string The choice, or the model default when it is not usable.
+	 */
+	private static function normalize_thinking_mode( $thinking ): string {
+		$thinking = is_string( $thinking ) ? trim( $thinking ) : '';
 
 		if ( self::THINKING_ENABLED === $thinking ) {
 			return self::THINKING_MEDIUM;
 		}
 
-		if ( in_array( $thinking, array( self::THINKING_DEFAULT, self::THINKING_DISABLED, self::THINKING_LOW, self::THINKING_MEDIUM, self::THINKING_HIGH ), true ) ) {
-			return $thinking;
-		}
+		return self::is_thinking_level( $thinking ) ? $thinking : self::THINKING_DEFAULT;
+	}
 
-		return self::THINKING_DEFAULT;
+	/**
+	 * Checks whether a value can be the name of a thinking level.
+	 *
+	 * Models name their own levels, so the names cannot be listed here. The shape can.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @param string $level Value to check.
+	 * @return bool True for a short, plain name.
+	 */
+	public static function is_thinking_level( string $level ): bool {
+		return 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/D', $level );
 	}
 
 	/**
@@ -1889,15 +1941,26 @@ class OllamaSettings {
 	}
 
 	/**
-	 * Gets the configured Ollama host and applies the separate port field.
+	 * Gets the address every Ollama request is sent to.
 	 *
+	 * Ollama Cloud has one address. A self-hosted one comes from the OLLAMA_HOST
+	 * environment variable when the server sets it, and from the settings otherwise. The
+	 * variable never applies to Cloud: it names somebody's own Ollama, which must not be
+	 * handed the Cloud API key.
+	 *
+	 * @since 1.3.0 Includes the OLLAMA_HOST environment variable.
 	 * @since 1.0.0
 	 *
 	 * @return string Ollama host URL.
 	 */
 	public static function get_host(): string {
 		if ( self::is_cloud_connection() ) {
-			return 'https://ollama.com';
+			return self::CLOUD_HOST;
+		}
+
+		$environment_host = self::get_environment_host();
+		if ( '' !== $environment_host ) {
+			return $environment_host;
 		}
 
 		$settings          = self::get_settings();
@@ -1908,7 +1971,7 @@ class OllamaSettings {
 		$port              = isset( $settings['port'] ) ? $settings['port'] : '';
 
 		if ( '' === $port && $uses_default_host ) {
-			$port = '11434';
+			$port = (string) self::DEFAULT_PORT;
 		}
 
 		if ( '' === $port || wp_parse_url( $host, PHP_URL_PORT ) ) {
@@ -1924,5 +1987,52 @@ class OllamaSettings {
 		$path   = isset( $parts['path'] ) ? $parts['path'] : '';
 
 		return rtrim( $scheme . '://' . $parts['host'] . ':' . $port . $path, '/' );
+	}
+
+	/**
+	 * Gets the address in the OLLAMA_HOST environment variable.
+	 *
+	 * Ollama accepts more than a URL there: a bare host or IP address, one with a port,
+	 * or only a port. The same forms are read the same way here. An address to listen on
+	 * everywhere, such as 0.0.0.0, is reached through the loopback address.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @return string Address without a trailing slash, or an empty string when it is not set.
+	 */
+	public static function get_environment_host(): string {
+		$value = getenv( 'OLLAMA_HOST' );
+		$value = is_string( $value ) ? trim( $value ) : '';
+
+		if ( '' === $value ) {
+			return '';
+		}
+
+		if ( 'ollama.com' === $value ) {
+			return self::CLOUD_HOST;
+		}
+
+		$has_scheme = false !== strpos( $value, '://' );
+		if ( ! $has_scheme ) {
+			// A bare IPv6 address needs brackets before a port can follow it.
+			$value = false !== filter_var( $value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ? '[' . $value . ']' : $value;
+			$value = 'http://' . ( 0 === strpos( $value, ':' ) ? '127.0.0.1' : '' ) . $value;
+		}
+
+		$parts = wp_parse_url( $value );
+		if ( ! is_array( $parts ) || empty( $parts['host'] ) || empty( $parts['scheme'] ) || ! in_array( strtolower( $parts['scheme'] ), array( 'http', 'https' ), true ) ) {
+			return '';
+		}
+
+		$host = $parts['host'];
+		if ( '0.0.0.0' === $host ) {
+			$host = '127.0.0.1';
+		} elseif ( '[::]' === $host ) {
+			$host = '[::1]';
+		}
+
+		$port = $parts['port'] ?? ( $has_scheme ? null : self::DEFAULT_PORT );
+
+		return rtrim( strtolower( $parts['scheme'] ) . '://' . $host . ( null !== $port ? ':' . $port : '' ) . ( $parts['path'] ?? '' ), '/' );
 	}
 }

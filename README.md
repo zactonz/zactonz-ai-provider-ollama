@@ -9,7 +9,7 @@ Adds an Ollama connector to **Settings > Connectors** for the WordPress AI Clien
 
 Disclaimer: Zactonz AI Connector for Ollama is developed by Zactonz Technologies. Ollama is a third-party project. This plugin is not affiliated with, endorsed by, or sponsored by Ollama.
 
-Version: v1.1.0
+Version: v1.3.0
 
 Developer: [Zactonz Technologies](https://zactonz.com/)
 
@@ -25,14 +25,13 @@ Links: [Documentation](https://developers.zactonz.com/wordpress/plugins/zactonz-
 - Stores Cloud and self-hosted API keys separately and applies the active key to Ollama requests
 - Loads model choices and capabilities from the selected Ollama endpoint
 - Lets admins choose a default Ollama model for WordPress AI model preferences
-- Lets admins choose model-default, think, or no-think behavior when the default model reports thinking support
+- Offers the thinking levels the default model itself reports, or low, medium, and high where Ollama does not say
 - Provides an admin text request timeout for slower local or thinking requests
 - Supports optional credentials plus the `OLLAMA_API_KEY` environment variable or PHP constant
 - Uses Ollama model discovery plus its OpenAI-compatible API for chat text generation
 - Adds single and batch embedding generation through Ollama's native `/api/embed` endpoint on WordPress 7.1+
-- Detects model capabilities accurately, including text, vision, tools, thinking, images, and embeddings
+- Offers each model only for what Ollama reports it can do: text, vision, tools, thinking, and embeddings, plus images on Ollama versions before 0.32.6, which removed image generation
 - Provides separate default models for text, vision, image generation, embeddings, and tool calling
-- Supports default, disabled, low, medium, and high thinking levels when the selected text model supports thinking
 - Adds redacted connection diagnostics and a WordPress Site Health test
 - Provides stable, cancellable SSE streaming with separate content, thinking, and tool-call events
 
@@ -57,6 +56,8 @@ define('OLLAMA_API_KEY', 'your-api-key');
 
 An `OLLAMA_API_KEY` environment variable or PHP constant takes priority over the saved admin value.
 
+An `OLLAMA_HOST` environment variable replaces the saved address of a self-hosted connection, in any form Ollama accepts. It never applies to Ollama Cloud.
+
 ## Usage
 
 After the connector is active and reachable, WordPress AI Client code can use Ollama by provider ID:
@@ -77,13 +78,14 @@ WordPress 7.1 and PHP AI Client 1.4 add the embedding-generation contract used b
 
 ```php
 use WordPress\AiClient\AiClient;
+use Zactonz\AiProviderForOllama\Provider\OllamaProvider;
 
 $embeddings = AiClient::input( array( 'First document', 'Second document' ) )
-	->usingProvider( 'ollama' )
+	->usingModel( OllamaProvider::model( 'embeddinggemma' ) )
 	->generateEmbeddings();
 ```
 
-On WordPress 7.0 the plugin remains fully load-safe and continues to provide its text and image capabilities; embedding-only models become available automatically after upgrading to WordPress 7.1.
+On WordPress 7.0 the plugin remains fully load-safe and continues to provide its other capabilities; embedding-only models become available automatically after upgrading to WordPress 7.1.
 
 ### Streaming
 
@@ -106,7 +108,7 @@ $result = $model->generateOllamaStreamResult(
 );
 ```
 
-Streaming requires the PHP cURL extension. The diagnostics panel reports whether the server is ready.
+Streaming uses the WordPress HTTP API and needs no PHP extension of its own. Where the server cannot deliver a response in pieces, the callback receives the same events once the response is complete.
 
 ## Development
 

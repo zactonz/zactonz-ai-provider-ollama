@@ -3,7 +3,7 @@ Contributors:      zactonz
 Tags:              connector, ollama, ai, ai-client, local-ai
 Requires at least: 7.0
 Tested up to:      7.2
-Stable tag:        1.2.0
+Stable tag:        1.3.0
 Requires PHP:      7.4
 License:           GPL-2.0-or-later
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -27,10 +27,10 @@ Ollama exposes an [OpenAI-compatible API](https://ollama.com/blog/openai-compati
 **Features:**
 
 * Text generation with any Ollama model
-* Image generation with supported models
+* Image generation on Ollama versions before 0.32.6, where Ollama still supports it
 * Automatic model discovery from your Ollama instance
 * Function calling support
-* Structured output (JSON mode) support
+* Structured output (JSON mode) with models that run on your own Ollama
 * Connector integration for Settings > Connectors with an Ollama Cloud or self-hosted connection switch
 * Discoverable WordPress AI connector metadata for plugin-directory connector searches
 * Separate saved API keys for Ollama Cloud and protected self-hosted endpoints
@@ -40,7 +40,7 @@ Ollama exposes an [OpenAI-compatible API](https://ollama.com/blog/openai-compati
 * Single and batch embedding generation on WordPress 7.1 and newer
 * Accurate per-model discovery for text, vision, tools, thinking, images, structured output, and embeddings
 * Separate default models for text, vision, images, embeddings, and tool calling
-* Default, disabled, low, medium, and high thinking controls
+* Thinking control with the levels each model offers
 * Redacted diagnostics plus WordPress Site Health integration
 * Stable cancellable SSE streaming for content, thinking, and tool-call chunks
 
@@ -56,7 +56,7 @@ This plugin connects to Ollama, which may be software you run yourself or the th
 
 **Self-hosted or local Ollama.** Requests go to the host and port you configure, `http://localhost:11434` by default. Nothing leaves your own machine or network, and no third party is involved.
 
-**Ollama Cloud.** Choosing the Cloud connection sends requests to the Ollama service at `https://ollama.com`. What is sent: the API key you configure, and the prompts, images, tool definitions and generation settings that a WordPress AI feature passes to the AI Client, each time such a feature runs a request through this connector. The connector also requests the model catalogue when its settings screen loads, when a WordPress AI feature asks which models are available, and when you run diagnostics or the Site Health test. No other data is sent.
+**Ollama Cloud.** Choosing the Cloud connection sends requests to the Ollama service at `https://ollama.com`. What is sent: the API key you configure, and the prompts, images, tool definitions and generation settings that a WordPress AI feature passes to the AI Client, each time such a feature runs a request through this connector. The connector also requests the model catalogue when its settings screen loads, when a WordPress AI feature asks which models are available, and when you run diagnostics or the Site Health test. To check your API key it asks Ollama Cloud for your account's usage of the last 24 hours; only whether the key was accepted is used, and the figures are not stored or shown. No other data is sent.
 
 **Service provider:** Ollama ([terms of service](https://ollama.com/terms), [privacy policy](https://ollama.com/privacy)).
 
@@ -90,10 +90,32 @@ An `OLLAMA_API_KEY` environment variable or PHP constant can also be used and ta
 
 By default, the connector uses `http://localhost:11434`. You can change this in two ways:
 
-1. Set the `OLLAMA_HOST` environment variable (takes precedence).
+1. Set the `OLLAMA_HOST` environment variable, in any form Ollama accepts. It takes precedence for self-hosted connections and never applies to Ollama Cloud.
 2. Choose **Self-hosted** on **Settings > Connectors** or **Settings > Ollama**, then enter your host URL or IP and port.
 
+= Why are my image generation models missing? =
+
+Ollama removed image generation in version 0.32.6 and answers every image request with an error from then on. The connector lists image models only when the connected Ollama is older than that. **Settings > Ollama > Diagnostics** shows whether yours supports it.
+
 == Changelog ==
+
+= 1.3.0 - 2026-12-23 =
+
+* Fixed WordPress's protection against requests to private addresses being lifted for the Ollama host on every request the site makes. It is now lifted only while the connector itself is sending, and only for the exact scheme, host and port of your Ollama. Updating is recommended for every site that uses a self-hosted connection.
+* Fixed the Ollama Cloud API key being sent to the address in the `OLLAMA_HOST` environment variable. The variable now applies to self-hosted connections only.
+* Fixed any Ollama Cloud API key being reported as connected. The model list the check relied on is public, so the key itself is now verified.
+* Fixed models that make decisions, speak or transcribe being offered for writing text. A model is offered only for what it can do.
+* Fixed image generation being offered where Ollama can no longer do it. Ollama removed the feature in version 0.32.6; image models are now listed only on an older version, and diagnostics say which applies.
+* Fixed the model list taking more than 20 seconds on Ollama Cloud. It needs one request instead of one per model. An older self-hosted Ollama that does not list capabilities is still asked about each model.
+* Fixed a changed default model or connection being ignored for up to a day on sites with a persistent object cache. The list is also refreshed when the settings screen opens, and kept for an hour at most.
+* Fixed `OLLAMA_HOST` being rejected in the forms Ollama itself accepts, such as `127.0.0.1:11434` or a bare host name. Connection checks and diagnostics now use it as well, and the settings screen says when it applies.
+* Fixed the thinking text of a model being dropped from ordinary, non-streamed results.
+* Fixed a cloud model used through a local Ollama being offered for structured output, which Ollama Cloud does not support.
+* Fixed content that cannot be encoded as JSON being sent to Ollama as an empty request. The error now says what is wrong.
+* Fixed settings and keys staying behind on the other sites of a network when the plugin is deleted.
+* Fixed the Connection choice having no name for screen readers, on both settings screens.
+* Added each model's own thinking levels to the thinking control, where Ollama reports them (0.34.3 and newer).
+* Changed the embeddings example in the documentation to one that also works on WordPress 7.2.
 
 = 1.2.0 - 2026-09-29 =
 
@@ -142,6 +164,10 @@ By default, the connector uses `http://localhost:11434`. You can change this in 
 * Text generation, structured output, function calling, vision-aware model metadata, and image generation for compatible models.
 
 == Upgrade Notice ==
+
+= 1.3.0 =
+
+Security and repair release, recommended for all sites. Restores WordPress's protection for private addresses, keeps the Cloud key on Ollama Cloud, checks that key properly, and lists models faster and only for what they can do.
 
 = 1.2.0 =
 

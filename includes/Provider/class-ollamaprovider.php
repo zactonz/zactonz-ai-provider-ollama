@@ -42,11 +42,6 @@ class OllamaProvider extends AbstractApiProvider {
 	 * @since 1.0.0
 	 */
 	protected static function baseUrl(): string {
-		$host = getenv( 'OLLAMA_HOST' );
-		if ( false !== $host && '' !== $host ) {
-			return rtrim( $host, '/' );
-		}
-
 		return OllamaSettings::get_host();
 	}
 
@@ -105,9 +100,9 @@ class OllamaProvider extends AbstractApiProvider {
 		// Provider description support was added in 1.2.0.
 		if ( version_compare( AiClient::VERSION, '1.2.0', '>=' ) ) {
 			if ( function_exists( '__' ) ) {
-				$provider_meta[] = __( 'Text generation with Ollama, either running locally or on Ollama Cloud.', 'zactonz-ai-provider-ollama' );
+				$provider_meta[] = __( 'Text generation, vision, tool calling, and embeddings with Ollama, running locally, on your own server, or on Ollama Cloud.', 'zactonz-ai-provider-ollama' );
 			} else {
-				$provider_meta[] = 'Text generation with Ollama, either running locally or on Ollama Cloud.';
+				$provider_meta[] = 'Text generation, vision, tool calling, and embeddings with Ollama, running locally, on your own server, or on Ollama Cloud.';
 			}
 		}
 

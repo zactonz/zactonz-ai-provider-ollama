@@ -120,7 +120,7 @@ class MetadataDirectoryTest extends TestCase {
 		$directory = new OllamaModelMetadataDirectory();
 		$transport = new FakeHttpTransporter(
 			array(
-				$this->response( array( 'data' => array( 'not-an-array', array( 'id' => 'gpt-oss' ) ) ) ),
+				$this->response( array( 'models' => array( 'not-an-array', array( 'name' => 'gpt-oss' ) ) ) ),
 				$this->response( array( 'capabilities' => array( 'completion' ) ) ),
 			)
 		);

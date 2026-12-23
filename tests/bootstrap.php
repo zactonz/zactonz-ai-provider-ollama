@@ -14,15 +14,23 @@ if ( ! defined( 'ABSPATH' ) ) {
 $GLOBALS['zctz_test_options'] = array();
 $GLOBALS['zctz_test_hooks']   = array();
 $GLOBALS['zctz_test_http_responses'] = array();
+$GLOBALS['zctz_test_http_requests']  = array();
+$GLOBALS['zctz_test_transients']     = array();
 
 if ( ! class_exists( 'WP_Error' ) ) {
 	class WP_Error {
 		private $code;
 		private $message;
+		private $data;
 
-		public function __construct( $code = '', $message = '' ) {
+		public function __construct( $code = '', $message = '', $data = '' ) {
 			$this->code    = $code;
 			$this->message = $message;
+			$this->data    = $data;
+		}
+
+		public function get_error_data() {
+			return $this->data;
 		}
 
 		public function get_error_code() {
@@ -107,6 +115,21 @@ function delete_option( $name ) {
 	return true;
 }
 
+function get_transient( $name ) {
+	return $GLOBALS['zctz_test_transients'][ $name ] ?? false;
+}
+
+function set_transient( $name, $value, $expiration = 0 ) {
+	unset( $expiration );
+	$GLOBALS['zctz_test_transients'][ $name ] = $value;
+	return true;
+}
+
+function delete_transient( $name ) {
+	unset( $GLOBALS['zctz_test_transients'][ $name ] );
+	return true;
+}
+
 function add_action( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
 	$GLOBALS['zctz_test_hooks'][ $hook ][] = array( $callback, $priority, $accepted_args );
 	return true;
@@ -165,7 +188,10 @@ function is_wp_error( $value ) {
 }
 
 function wp_remote_get( $url, $args = array() ) {
-	unset( $url, $args );
+	$GLOBALS['zctz_test_http_requests'][] = array(
+		'url'  => $url,
+		'args' => $args,
+	);
 	if ( empty( $GLOBALS['zctz_test_http_responses'] ) ) {
 		return new WP_Error( 'no_response', 'No test HTTP response was queued.' );
 	}

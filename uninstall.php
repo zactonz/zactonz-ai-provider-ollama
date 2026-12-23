@@ -24,10 +24,29 @@ $zctz_ollama_options = array(
 	'connectors_ai_ollama_api_key',
 );
 
-foreach ( $zctz_ollama_options as $zctz_ollama_option ) {
-	delete_option( $zctz_ollama_option );
+/*
+ * A network keeps these options once per site, and WordPress runs this file only for
+ * the main one, so each site is visited in turn.
+ */
+$zctz_ollama_sites = is_multisite()
+	? get_sites(
+		array(
+			'fields' => 'ids',
+			'number' => 0,
+		)
+	)
+	: array( 0 );
 
-	if ( is_multisite() ) {
-		delete_site_option( $zctz_ollama_option );
+foreach ( $zctz_ollama_sites as $zctz_ollama_site ) {
+	if ( 0 !== $zctz_ollama_site ) {
+		switch_to_blog( (int) $zctz_ollama_site );
+	}
+
+	foreach ( $zctz_ollama_options as $zctz_ollama_option ) {
+		delete_option( $zctz_ollama_option );
+	}
+
+	if ( 0 !== $zctz_ollama_site ) {
+		restore_current_blog();
 	}
 }

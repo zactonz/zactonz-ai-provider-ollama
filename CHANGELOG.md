@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.3.0 - 2026-12-23
+
+- Fixed WordPress's protection against requests to private addresses being lifted for the Ollama host on every request the site makes. It is now lifted only while the connector itself is sending, and only for the exact scheme, host and port of your Ollama. Updating is recommended for every site that uses a self-hosted connection.
+- Fixed the Ollama Cloud API key being sent to the address in the `OLLAMA_HOST` environment variable. The variable now applies to self-hosted connections only.
+- Fixed any Ollama Cloud API key being reported as connected. The model list the check relied on is public, so the key itself is now verified.
+- Fixed models that make decisions, speak or transcribe being offered for writing text. A model is offered only for what it can do.
+- Fixed image generation being offered where Ollama can no longer do it. Ollama removed the feature in version 0.32.6; image models are now listed only on an older version, and diagnostics say which applies.
+- Fixed the model list taking more than 20 seconds on Ollama Cloud. It needs one request instead of one per model. An older self-hosted Ollama that does not list capabilities is still asked about each model.
+- Fixed a changed default model or connection being ignored for up to a day on sites with a persistent object cache. The list is also refreshed when the settings screen opens, and kept for an hour at most.
+- Fixed `OLLAMA_HOST` being rejected in the forms Ollama itself accepts, such as `127.0.0.1:11434` or a bare host name. Connection checks and diagnostics now use it as well, and the settings screen says when it applies.
+- Fixed the thinking text of a model being dropped from ordinary, non-streamed results.
+- Fixed a cloud model used through a local Ollama being offered for structured output, which Ollama Cloud does not support.
+- Fixed content that cannot be encoded as JSON being sent to Ollama as an empty request. The error now says what is wrong.
+- Fixed settings and keys staying behind on the other sites of a network when the plugin is deleted.
+- Fixed the Connection choice having no name for screen readers, on both settings screens.
+- Added each model's own thinking levels to the thinking control, where Ollama reports them (0.34.3 and newer).
+- Changed the embeddings example in the documentation to one that also works on WordPress 7.2.
+
 ## 1.2.0 - 2026-09-29
 
 - Changed streaming to use the WordPress HTTP API. The plugin no longer calls cURL anywhere in its own code: a stream is an ordinary `wp_remote_post()` and the body arrives through the `requests-request.progress` action that WordPress bridges from the Requests library.

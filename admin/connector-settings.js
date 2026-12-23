@@ -180,6 +180,13 @@
 			'zactonz-ai-provider-ollama-connector-panel__choices'
 		);
 		choices.appendChild(
+			createElement(
+				'legend',
+				'screen-reader-text',
+				text( strings.connection, 'Connection' )
+			)
+		);
+		choices.appendChild(
 			radioOption(
 				'zactonz-ai-provider-ollama-connection-type',
 				'self_hosted',

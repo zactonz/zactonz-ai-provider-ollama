@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use Zactonz\AiProviderForOllama\Http\OllamaTransporterTrait;
 use Zactonz\AiProviderForOllama\Provider\OllamaProvider;
 use Zactonz\AiProviderForOllama\Settings\OllamaSettings;
 use WordPress\AiClient\Files\Enums\FileTypeEnum;
@@ -33,19 +34,53 @@ use WordPress\AiClient\Providers\Models\Enums\OptionEnum;
  *
  * @since 1.0.0
  *
- * @phpstan-type TagsResponseData array{
- *     models: list<array{name: string, details?: array{families?: list<string>}}>
- * }
- * @phpstan-type ModelsResponseData array{
- *     data: list<array{id?: string, name?: string}>
- * }
  * @phpstan-type ShowResponseData array{
  *     capabilities?: list<string>,
- *     details?: array{family?: string, families?: list<string>, parameter_size?: string, quantization_level?: string, format?: string},
+ *     remote_host?: string,
+ *     thinking?: array{values?: list<bool|string>, default?: bool|string},
+ *     details?: array{family?: string, families?: list<string>, parameter_size?: string, quantization_level?: string, format?: string, context_length?: int},
  *     model_info?: array<string, mixed>
  * }
  */
 class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirectory {
+	use OllamaTransporterTrait;
+
+	/**
+	 * First Ollama release without image generation.
+	 *
+	 * Ollama took the experimental feature out in this version and answers every
+	 * image request with an error from then on, although a model pulled earlier
+	 * still reports the capability.
+	 *
+	 * @since 1.3.0
+	 * @link https://github.com/ollama/ollama/pull/16615
+	 */
+	private const IMAGE_GENERATION_REMOVED_IN = '0.32.6';
+
+	/**
+	 * How long a persistent object cache may keep the model list, in seconds.
+	 *
+	 * The AI Client's own limit is a day, which hides a newly pulled model for that long.
+	 *
+	 * @since 1.3.0
+	 */
+	private const MODEL_LIST_TTL = 3600;
+
+	/**
+	 * Listing entries that already say what the model can do, keyed by model ID.
+	 *
+	 * @since 1.3.0
+	 * @var array<string, array<string, mixed>>
+	 */
+	private $listed_models = array();
+
+	/**
+	 * Whether the connected Ollama can generate images, once asked.
+	 *
+	 * @since 1.3.0
+	 * @var bool|null
+	 */
+	private $image_generation_available = null;
 
 	/**
 	 * Request-local cache of /api/show responses.
@@ -91,7 +126,39 @@ class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirector
 	 * @return array<string, mixed> Model descriptor.
 	 */
 	public function getModelDescriptor( string $model_name ): array {
-		$details      = $this->fetchModelDetails( $model_name );
+		return $this->describeModel( $model_name, $this->fetchModelDetails( $model_name ) );
+	}
+
+	/**
+	 * Returns a descriptor from the model list, without a request for the model itself.
+	 *
+	 * A settings screen describes every model at once, and asking for each one takes
+	 * longer than anybody will wait on Ollama Cloud. What only the model's own details
+	 * hold, its context length and thinking levels, may be missing here.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @param string $model_name Model identifier.
+	 * @return array<string, mixed> Model descriptor.
+	 */
+	public function getListedModelDescriptor( string $model_name ): array {
+		// phpcs:ignore Generic.Commenting.DocComment.MissingShort
+		/** @var ShowResponseData|null $listed */
+		$listed = $this->listed_models[ $model_name ] ?? null;
+
+		return null !== $listed ? $this->describeModel( $model_name, $listed ) : $this->getModelDescriptor( $model_name );
+	}
+
+	/**
+	 * Builds a model descriptor from Ollama's description of the model.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @param string                $model_name Model identifier.
+	 * @param ShowResponseData|null $details Native model details.
+	 * @return array<string, mixed> Model descriptor.
+	 */
+	private function describeModel( string $model_name, ?array $details ): array {
 		$capabilities = $this->normalizeCapabilities( $details );
 		$features     = $this->detectFeatures( $model_name, $details );
 		$descriptor   = array(
@@ -99,6 +166,7 @@ class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirector
 			'nativeCapabilities' => $capabilities,
 			'features'           => $features,
 			'contextLength'      => $this->extractContextLength( $details ),
+			'thinkingLevels'     => $this->extractThinkingLevels( $details ),
 		);
 
 		if ( isset( $details['details'] ) && is_array( $details['details'] ) ) {
@@ -113,33 +181,73 @@ class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirector
 	}
 
 	/**
+	 * Names the cached model list after everything that decides its content.
+	 *
+	 * The AI Client uses one name per provider class, so with a persistent object cache
+	 * a site that changed its connection or a default model kept being served the list
+	 * of the previous one.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @return string Cache key.
+	 */
+	protected function getBaseCacheKey(): string {
+		$context = array(
+			OllamaSettings::get_connection_type(),
+			OllamaSettings::get_host(),
+			OllamaSettings::get_preferred_models(),
+			ZCTZ_OLLAMA_AI_CONNECTOR_VERSION,
+		);
+
+		return parent::getBaseCacheKey() . '_' . md5( (string) wp_json_encode( $context ) );
+	}
+
+	/**
+	 * Keeps cached values for an hour at most.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @param string                 $key      Cache key suffix.
+	 * @param callable               $callback Computes the value when it is not cached.
+	 * @param int|\DateInterval|null $ttl      Lifetime the AI Client asks for. Not used.
+	 * @return mixed Cached or computed value.
+	 */
+	protected function cached( string $key, callable $callback, $ttl = null ) {
+		unset( $ttl );
+
+		return parent::cached( $key, $callback, self::MODEL_LIST_TTL );
+	}
+
+	/**
 	 * {@inheritDoc}
 	 *
+	 * Ollama Cloud and Ollama itself answer the same request. Both now say what each
+	 * model can do in the list, so the details are only asked for when an older Ollama
+	 * leaves that out.
+	 *
+	 * @since 1.3.0 One request lists the models of either connection.
 	 * @since 1.0.0
 	 *
 	 * @return array<string, ModelMetadata> The discovered model metadata.
 	 * @throws ResponseException When the Ollama response is missing required data.
 	 */
 	protected function sendListModelsRequest(): array {
-		if ( OllamaSettings::is_cloud_connection() ) {
-			return $this->sendCloudListModelsRequest();
-		}
-
 		$request  = $this->createRequest( HttpMethodEnum::GET(), 'api/tags' );
 		$request  = $this->getRequestAuthentication()->authenticateRequest( $request );
 		$response = $this->getHttpTransporter()->send( $request );
 
 		ResponseUtil::throwIfNotSuccessful( $response );
 
-		// phpcs:ignore Generic.Commenting.DocComment.MissingShort
-		/** @var TagsResponseData $tags_data */
 		$tags_data = $response->getData();
-		if ( ! isset( $tags_data['models'] ) || ! is_array( $tags_data['models'] ) ) {
+		if ( ! is_array( $tags_data ) || ! array_key_exists( 'models', $tags_data ) || ( null !== $tags_data['models'] && ! is_array( $tags_data['models'] ) ) ) {
 			throw ResponseException::fromMissingData( 'Ollama', 'models' );
 		}
 
-		$models_map = array();
-		foreach ( $tags_data['models'] as $model_entry ) {
+		$this->listed_models = array();
+		$models_map          = array();
+
+		// An Ollama without any model may answer null rather than an empty list.
+		foreach ( $tags_data['models'] ?? array() as $model_entry ) {
 			if ( ! is_array( $model_entry ) ) {
 				continue;
 			}
@@ -149,51 +257,14 @@ class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirector
 				continue;
 			}
 
-			$metadata = $this->buildModelMetadata( $model_name, $this->fetchModelDetails( $model_name ) );
-			if ( null === $metadata ) {
-				continue;
+			if ( ! empty( $model_entry['capabilities'] ) && is_array( $model_entry['capabilities'] ) ) {
+				$this->listed_models[ $model_name ] = $model_entry;
 			}
 
-			$models_map[ $model_name ] = $metadata;
-		}
-
-		return $this->sortModelsMap( $models_map );
-	}
-
-	/**
-	 * Lists Ollama Cloud models from the OpenAI-compatible models endpoint.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @return array<string, ModelMetadata> The discovered model metadata.
-	 * @throws ResponseException When the Ollama Cloud response is missing required data.
-	 */
-	private function sendCloudListModelsRequest(): array {
-		$request  = $this->createRequest( HttpMethodEnum::GET(), 'v1/models' );
-		$request  = $this->getRequestAuthentication()->authenticateRequest( $request );
-		$response = $this->getHttpTransporter()->send( $request );
-
-		ResponseUtil::throwIfNotSuccessful( $response );
-
-		// phpcs:ignore Generic.Commenting.DocComment.MissingShort
-		/** @var ModelsResponseData $models_data */
-		$models_data = $response->getData();
-		if ( ! isset( $models_data['data'] ) || ! is_array( $models_data['data'] ) ) {
-			throw ResponseException::fromMissingData( 'Ollama Cloud', 'data' );
-		}
-
-		$models_map = array();
-		foreach ( $models_data['data'] as $model_entry ) {
-			if ( ! is_array( $model_entry ) ) {
-				continue;
-			}
-
-			$model_name = isset( $model_entry['id'] ) ? $model_entry['id'] : ( $model_entry['name'] ?? '' );
-			if ( ! is_string( $model_name ) || '' === $model_name ) {
-				continue;
-			}
-
-			$metadata = $this->buildModelMetadata( $model_name, $this->fetchModelDetails( $model_name ) );
+			// phpcs:ignore Generic.Commenting.DocComment.MissingShort
+			/** @var ShowResponseData|null $details */
+			$details  = $this->listed_models[ $model_name ] ?? $this->fetchModelDetails( $model_name );
+			$metadata = $this->buildModelMetadata( $model_name, $details );
 			if ( null === $metadata ) {
 				continue;
 			}
@@ -245,9 +316,12 @@ class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirector
 	/**
 	 * Builds a ModelMetadata object for a single model, or returns null if the model should be skipped.
 	 *
-	 * Skips embedding-only models (those whose capabilities array is non-empty and lacks 'completion').
-	 * Falls back to text-only generation when details are unavailable.
+	 * Skips a model that does nothing the AI Client can ask this connector for: one that
+	 * only decides, speaks or transcribes, or one whose task the connected Ollama or the
+	 * installed WordPress does not support. Falls back to text-only generation when
+	 * details are unavailable.
 	 *
+	 * @since 1.3.0 Models that do not write text are no longer offered for it.
 	 * @since 1.0.0
 	 *
 	 * @param string                $model_name The model name.
@@ -281,6 +355,14 @@ class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirector
 
 		$has_vision                = $features['vision'];
 		$is_image_generation_model = $features['image'];
+
+		if ( $is_image_generation_model && ! $this->isImageGenerationAvailable() ) {
+			return null;
+		}
+
+		if ( ! $is_image_generation_model && ! $features['text'] ) {
+			return null;
+		}
 
 		if ( $has_vision ) {
 			$input_modalities_option = new SupportedOption(
@@ -374,7 +456,7 @@ class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirector
 		return array(
 			'embedding'         => $is_embedding,
 			'image'             => $is_image,
-			'structured_output' => $is_text && ! OllamaSettings::is_cloud_connection(),
+			'structured_output' => $is_text && ! OllamaSettings::is_cloud_connection() && empty( $details['remote_host'] ),
 			'text'              => $is_text,
 			'thinking'          => in_array( 'thinking', $capabilities, true ),
 			'tools'             => in_array( 'tools', $capabilities, true ),
@@ -408,7 +490,82 @@ class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirector
 	}
 
 	/**
+	 * Reports whether the connected Ollama still generates images.
+	 *
+	 * Asked only when an image model is installed. A version that cannot be read counts
+	 * as able, because Ollama then explains the refusal itself, while hiding the model
+	 * would leave an older installation without a feature that works.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @return bool True when image requests can be answered.
+	 */
+	private function isImageGenerationAvailable(): bool {
+		if ( null !== $this->image_generation_available ) {
+			return $this->image_generation_available;
+		}
+
+		$version = '';
+
+		try {
+			$request  = $this->createRequest( HttpMethodEnum::GET(), 'api/version' );
+			$request  = $this->getRequestAuthentication()->authenticateRequest( $request );
+			$response = $this->getHttpTransporter()->send( $request );
+			$data     = $response->isSuccessful() ? $response->getData() : null;
+			$version  = is_array( $data ) && isset( $data['version'] ) && is_string( $data['version'] ) ? $data['version'] : '';
+		} catch ( \Throwable $e ) {
+			$version = '';
+		}
+
+		$this->image_generation_available = self::versionGeneratesImages( $version );
+
+		return $this->image_generation_available;
+	}
+
+	/**
+	 * Reports whether an Ollama version generates images.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @param string $version Ollama version, or an empty string when unknown.
+	 * @return bool True when it does, or when the version is unknown.
+	 */
+	public static function versionGeneratesImages( string $version ): bool {
+		return '' === $version || version_compare( $version, self::IMAGE_GENERATION_REMOVED_IN, '<' );
+	}
+
+	/**
+	 * Extracts the thinking controls a model advertises.
+	 *
+	 * Each model names its own levels, and false among them means that thinking can be
+	 * switched off. Ollama reports them since 0.34.3.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @param ShowResponseData|null $details Native model details.
+	 * @return list<bool|string>|null Advertised controls, or null when Ollama does not say.
+	 */
+	private function extractThinkingLevels( ?array $details ): ?array {
+		$values = $details['thinking']['values'] ?? null;
+
+		if ( ! is_array( $values ) ) {
+			return null;
+		}
+
+		$levels = array();
+		foreach ( $values as $value ) {
+			if ( is_bool( $value ) || ( is_string( $value ) && OllamaSettings::is_thinking_level( $value ) ) ) {
+				$levels[] = $value;
+			}
+		}
+
+		return array() === $levels ? null : $levels;
+	}
+
+	/**
 	 * Extracts a context-window size from Ollama model_info metadata.
+	 *
+	 * A recent Ollama also gives it with each entry of the model list.
 	 *
 	 * @since 1.1.0
 	 *
@@ -416,6 +573,10 @@ class OllamaModelMetadataDirectory extends AbstractApiBasedModelMetadataDirector
 	 * @return int|null Context size when reported.
 	 */
 	private function extractContextLength( ?array $details ): ?int {
+		if ( isset( $details['details']['context_length'] ) && is_numeric( $details['details']['context_length'] ) ) {
+			return (int) $details['details']['context_length'];
+		}
+
 		if ( null === $details || ! isset( $details['model_info'] ) || ! is_array( $details['model_info'] ) ) {
 			return null;
 		}

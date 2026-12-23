@@ -27,6 +27,14 @@ class OllamaProviderAvailability implements ProviderAvailabilityInterface {
 	private const CACHE_TTL = 300;
 
 	/**
+	 * Answers given during this request, keyed by connection.
+	 *
+	 * @since 1.3.0
+	 * @var array<string, bool>
+	 */
+	private static $answers = array();
+
+	/**
 	 * {@inheritDoc}
 	 *
 	 * The AI Client asks this on every model lookup, so the answer is cached for a
@@ -38,25 +46,23 @@ class OllamaProviderAvailability implements ProviderAvailabilityInterface {
 	 * @since 1.0.0
 	 */
 	public function isConfigured(): bool {
-		static $checked = null;
+		$key = self::cache_key();
 
-		if ( null !== $checked ) {
-			return $checked;
+		if ( isset( self::$answers[ $key ] ) ) {
+			return self::$answers[ $key ];
 		}
 
-		$cached = get_transient( self::cache_key() );
+		$cached = get_transient( $key );
 
-		if ( false !== $cached ) {
-			$checked = ( 'yes' === $cached );
+		if ( false === $cached ) {
+			$cached = OllamaSettings::rules_out_connection( OllamaSettings::verify_active_connection() ) ? 'no' : 'yes';
 
-			return $checked;
+			set_transient( $key, $cached, self::CACHE_TTL );
 		}
 
-		$checked = ! is_wp_error( OllamaSettings::verify_active_connection() );
+		self::$answers[ $key ] = 'yes' === $cached;
 
-		set_transient( self::cache_key(), $checked ? 'yes' : 'no', self::CACHE_TTL );
-
-		return $checked;
+		return self::$answers[ $key ];
 	}
 
 	/**
@@ -72,7 +78,7 @@ class OllamaProviderAvailability implements ProviderAvailabilityInterface {
 	 */
 	private static function cache_key(): string {
 		return self::CACHE_KEY . '_' . md5(
-			OllamaSettings::get_connection_type() . '|' . OllamaSettings::get_host() . '|' . OllamaSettings::get_active_saved_api_key()
+			OllamaSettings::get_connection_type() . '|' . OllamaSettings::get_host() . '|' . OllamaSettings::get_active_api_key()
 		);
 	}
 
@@ -82,6 +88,8 @@ class OllamaProviderAvailability implements ProviderAvailabilityInterface {
 	 * @since 1.2.0
 	 */
 	public static function flush(): void {
+		self::$answers = array();
+
 		delete_transient( self::cache_key() );
 	}
 }

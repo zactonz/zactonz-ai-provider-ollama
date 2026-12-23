@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use Zactonz\AiProviderForOllama\Http\OllamaTransporterTrait;
 use Zactonz\AiProviderForOllama\Models\Traits\OllamaRequestOptionsTrait;
 use Zactonz\AiProviderForOllama\Provider\OllamaProvider;
 use Zactonz\AiProviderForOllama\Settings\OllamaSettings;
@@ -22,6 +23,7 @@ use WordPress\AiClient\Providers\Http\DTO\Response;
 use WordPress\AiClient\Providers\Http\Enums\HttpMethodEnum;
 use WordPress\AiClient\Common\Exception\RuntimeException;
 use WordPress\AiClient\Messages\DTO\Message;
+use WordPress\AiClient\Messages\DTO\MessagePart;
 use WordPress\AiClient\Providers\Http\Exception\ResponseException;
 use WordPress\AiClient\Results\DTO\GenerativeAiResult;
 use WordPress\AiClient\Providers\OpenAiCompatibleImplementation\AbstractOpenAiCompatibleTextGenerationModel;
@@ -35,6 +37,30 @@ use WordPress\AiClient\Providers\OpenAiCompatibleImplementation\AbstractOpenAiCo
  */
 class OllamaTextGenerationModel extends AbstractOpenAiCompatibleTextGenerationModel {
 	use OllamaRequestOptionsTrait;
+	use OllamaTransporterTrait;
+
+	/**
+	 * Parses the message parts, including what the model thought.
+	 *
+	 * Ollama names that field "reasoning", while the AI Client reads "reasoning_content",
+	 * so without this the thinking was paid for in time and tokens and then lost.
+	 *
+	 * @since 1.3.0
+	 *
+	 * @param array<string, mixed> $messageData Message from the API response.
+	 * @param int                  $index       Index of the choice it belongs to.
+	 * @return list<MessagePart> Parsed message parts.
+	 */
+	protected function parseResponseChoiceMessageParts( array $messageData, int $index ): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName -- Overrides the AI Client's method.
+		$message = $messageData; // phpcs:ignore WordPress.NamingConventions.ValidVariableName
+		$thought = $message['reasoning'] ?? null;
+
+		if ( ! isset( $message['reasoning_content'] ) && is_string( $thought ) && '' !== $thought ) {
+			$message['reasoning_content'] = $thought;
+		}
+
+		return array_values( parent::parseResponseChoiceMessageParts( $message, $index ) );
+	}
 
 	/**
 	 * Prepares the response format parameter for Ollama's OpenAI-compatible API.
@@ -451,7 +477,7 @@ class OllamaTextGenerationModel extends AbstractOpenAiCompatibleTextGenerationMo
 
 		if ( 'disabled' === $thinking_mode ) {
 			$data['reasoning_effort'] = 'none';
-		} elseif ( in_array( $thinking_mode, array( 'low', 'medium', 'high' ), true ) ) {
+		} elseif ( 'default' !== $thinking_mode ) {
 			$data['reasoning_effort'] = $thinking_mode;
 		}
 

@@ -314,8 +314,60 @@
 			supportMessage.textContent = message;
 		}
 
+		function addThinkingOption( value, label, isSelected ) {
+			var option = document.createElement( 'option' );
+
+			option.value = value;
+			option.textContent = label;
+			option.selected = isSelected;
+			thinkingSelect.appendChild( option );
+		}
+
+		// Offers what the model itself lists, or the standard levels where Ollama does not say.
+		function offerThinkingLevels( levels ) {
+			var labels = config.thinkingLabels || {};
+			var chosen = thinkingSelect.value;
+			var names;
+			var choices;
+
+			if ( ! Array.isArray( levels ) || ! levels.length ) {
+				levels = [ false, 'low', 'medium', 'high' ];
+			}
+
+			names = levels.filter( function ( level ) {
+				return 'string' === typeof level;
+			} );
+			choices = [ [ 'default', labels[ 'default' ] || 'default' ] ];
+
+			if ( levels.indexOf( false ) !== -1 ) {
+				choices.push( [ 'disabled', labels.disabled || 'disabled' ] );
+			}
+
+			if ( names.length ) {
+				names.forEach( function ( name ) {
+					choices.push( [ name, labels[ name ] || name ] );
+				} );
+			} else if ( levels.indexOf( true ) !== -1 ) {
+				// Ollama reads any level as "on" for a model that only has on and off.
+				choices.push( [ 'medium', strings.on || 'on' ] );
+				chosen = -1 === [ 'default', 'disabled' ].indexOf( chosen ) ? 'medium' : chosen;
+			}
+
+			thinkingSelect.textContent = '';
+			choices.forEach( function ( choice ) {
+				addThinkingOption( choice[ 0 ], choice[ 1 ], choice[ 0 ] === chosen );
+			} );
+
+			// Keep a saved choice visible, rather than quietly saving another one.
+			if ( thinkingSelect.value !== chosen ) {
+				addThinkingOption( chosen, ( strings.notOffered || '%s' ).replace( '%s', labels[ chosen ] || chosen ), true );
+			}
+		}
+
 		function updateThinkingSupport() {
-			if ( ! modelSelect.value ) {
+			var model = modelSelect.value;
+
+			if ( ! model ) {
 				setThinkingState( strings.chooseModel || '' );
 				return;
 			}
@@ -323,7 +375,7 @@
 			setThinkingState( strings.checking || '' );
 
 			wp.apiFetch( {
-				url: config.capabilitiesAjaxUrl + '&model=' + encodeURIComponent( modelSelect.value )
+				url: config.capabilitiesAjaxUrl + '&model=' + encodeURIComponent( model )
 			} )
 				.then( function ( response ) {
 					var hasThinkingSupport = !! (
@@ -333,11 +385,22 @@
 						response.data.thinking
 					);
 
+					// Another model was picked while this answer was on its way.
+					if ( model !== modelSelect.value ) {
+						return;
+					}
+
+					if ( hasThinkingSupport ) {
+						offerThinkingLevels( response.data.thinkingLevels );
+					}
+
 					thinkingSelect.disabled = ! hasThinkingSupport;
 					supportMessage.textContent = hasThinkingSupport ? ( strings.supported || '' ) : ( strings.unsupported || '' );
 				} )
 				.catch( function () {
-					setThinkingState( strings.unsupported || '' );
+					if ( model === modelSelect.value ) {
+						setThinkingState( strings.unsupported || '' );
+					}
 				} );
 		}
 
@@ -392,10 +455,18 @@
 			[ __( 'Available models', textDomain ), String( report.modelCount ) ],
 			[ __( 'AI Client version', textDomain ), report.aiClientVersion || __( 'Unavailable', textDomain ) ],
 			[ __( 'Embeddings', textDomain ), report.embeddingsReady ? __( 'Ready', textDomain ) : __( 'Requires WordPress 7.1 / PHP AI Client 1.4', textDomain ) ],
-			[ __( 'Streaming', textDomain ), report.streamingReady ? __( 'Ready', textDomain ) : __( 'PHP cURL is unavailable', textDomain ) ]
+			[ __( 'Streaming', textDomain ), report.streamingReady ? __( 'Ready', textDomain ) : __( 'Unavailable', textDomain ) ]
 		];
 		var table = document.createElement( 'table' );
 		var tbody = document.createElement( 'tbody' );
+
+		// Only an Ollama that tells its version says anything about images.
+		if ( 'boolean' === typeof report.imageGeneration ) {
+			rows.push( [
+				__( 'Image generation', textDomain ),
+				report.imageGeneration ? __( 'Supported by this Ollama version', textDomain ) : __( 'Not available. Ollama removed it in version 0.32.6.', textDomain )
+			] );
+		}
 
 		container.innerHTML = '';
 		container.className = report.connected ? 'notice notice-success inline' : 'notice notice-error inline';

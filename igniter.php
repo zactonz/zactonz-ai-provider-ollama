@@ -5,7 +5,7 @@
  * Description:       Adds an Ollama connector to Settings > Connectors for the WordPress AI Client, local Ollama, self-hosted Ollama, and Ollama Cloud.
  * Requires at least: 7.0
  * Requires PHP:      7.4
- * Version:           1.2.0
+ * Version:           1.3.0
  * Author:            Zactonz Technologies
  * Author URI:        https://zactonz.com/
  * License:           GPL-2.0-or-later
@@ -23,6 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+define( 'ZCTZ_OLLAMA_AI_CONNECTOR_VERSION', '1.3.0' );
 define( 'ZCTZ_OLLAMA_AI_CONNECTOR_MIN_PHP_VERSION', '7.4' );
 define( 'ZCTZ_OLLAMA_AI_CONNECTOR_MIN_WP_VERSION', '7.0' );
 define( 'ZCTZ_OLLAMA_AI_CONNECTOR_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );

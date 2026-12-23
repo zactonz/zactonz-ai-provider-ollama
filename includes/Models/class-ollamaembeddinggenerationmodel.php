@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use Zactonz\AiProviderForOllama\Http\OllamaTransporterTrait;
 use Zactonz\AiProviderForOllama\Models\Traits\OllamaRequestOptionsTrait;
 use Zactonz\AiProviderForOllama\Provider\OllamaProvider;
 use Zactonz\AiProviderForOllama\Settings\OllamaSettings;
@@ -38,6 +39,7 @@ use WordPress\AiClient\Results\DTO\TokenUsage;
  */
 class OllamaEmbeddingGenerationModel extends AbstractApiBasedModel implements EmbeddingGenerationModelInterface {
 	use OllamaRequestOptionsTrait;
+	use OllamaTransporterTrait;
 
 	/**
 	 * {@inheritDoc}

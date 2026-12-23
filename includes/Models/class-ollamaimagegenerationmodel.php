@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use Zactonz\AiProviderForOllama\Http\OllamaTransporterTrait;
 use Zactonz\AiProviderForOllama\Models\Traits\OllamaRequestOptionsTrait;
 use Zactonz\AiProviderForOllama\Provider\OllamaProvider;
 use WordPress\AiClient\Common\Exception\InvalidArgumentException;
@@ -53,6 +54,7 @@ use WordPress\AiClient\Results\Enums\FinishReasonEnum;
  */
 class OllamaImageGenerationModel extends AbstractApiBasedModel implements ImageGenerationModelInterface {
 	use OllamaRequestOptionsTrait;
+	use OllamaTransporterTrait;
 
 	/**
 	 * Generates images from a prompt using the Ollama API.

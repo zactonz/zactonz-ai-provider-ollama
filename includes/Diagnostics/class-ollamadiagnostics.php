@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use Zactonz\AiProviderForOllama\Metadata\OllamaModelMetadataDirectory;
 use Zactonz\AiProviderForOllama\Settings\OllamaSettings;
 use WordPress\AiClient\AiClient;
 
@@ -34,9 +35,8 @@ class OllamaDiagnostics {
 		$started       = microtime( true );
 		$is_cloud      = OllamaSettings::is_cloud_connection();
 		$host          = OllamaSettings::get_host();
-		$models_path   = $is_cloud ? '/v1/models' : '/api/tags';
 		$connection    = wp_remote_get(
-			$host . $models_path,
+			$host . '/api/tags',
 			array(
 				'headers'     => OllamaSettings::get_request_headers_for_connection( OllamaSettings::get_connection_type() ),
 				'redirection' => 2,
@@ -50,11 +50,9 @@ class OllamaDiagnostics {
 
 		if ( $connected ) {
 			$body = json_decode( wp_remote_retrieve_body( $connection ), true );
-			$list = $is_cloud && isset( $body['data'] ) && is_array( $body['data'] )
-				? $body['data']
-				: ( isset( $body['models'] ) && is_array( $body['models'] ) ? $body['models'] : array() );
+			$list = isset( $body['models'] ) && is_array( $body['models'] ) ? $body['models'] : array();
 			foreach ( $list as $model ) {
-				$id = is_array( $model ) ? ( $model['id'] ?? $model['model'] ?? $model['name'] ?? '' ) : '';
+				$id = is_array( $model ) ? ( $model['name'] ?? $model['model'] ?? '' ) : '';
 				if ( is_string( $id ) && '' !== $id ) {
 					$model_ids[] = $id;
 				}
@@ -95,6 +93,17 @@ class OllamaDiagnostics {
 			);
 		}
 
+		// The model list of Ollama Cloud is public, so an answer says nothing about the key.
+		if ( $connected && $is_cloud ) {
+			$verification = OllamaSettings::verify_active_connection();
+
+			if ( is_wp_error( $verification ) ) {
+				$connected     = false;
+				$error_message = $verification->get_error_message();
+				$response_code = (int) $verification->get_error_data();
+			}
+		}
+
 		return array(
 			'connected'       => $connected,
 			'connectionType'  => $is_cloud ? 'cloud' : 'self_hosted',
@@ -106,6 +115,7 @@ class OllamaDiagnostics {
 			'missingDefaults' => $missing_defaults,
 			'ollamaVersion'   => $version,
 			'aiClientVersion' => class_exists( AiClient::class ) ? AiClient::VERSION : '',
+			'imageGeneration' => '' !== $version ? OllamaModelMetadataDirectory::versionGeneratesImages( $version ) : null,
 			'embeddingsReady' => defined( 'WordPress\\AiClient\\Providers\\Models\\Enums\\CapabilityEnum::EMBEDDING_GENERATION' )
 				&& interface_exists( 'WordPress\\AiClient\\Providers\\Models\\EmbeddingGeneration\\Contracts\\EmbeddingGenerationModelInterface' ),
 			'streamingReady'  => class_exists( 'WP_HTTP_Requests_Hooks' ),
